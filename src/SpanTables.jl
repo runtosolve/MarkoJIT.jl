@@ -49,9 +49,9 @@ function generate_MAX_span_table_results(span_lengths, joist_depth, bolt_propert
         bottom_chord_connections = ["bearing seat"; fill("reinforced connection", num_diagonals-2); "bearing seat"];
         
         #catch bridging conditions for short spans 
-        if span_lengths[i] < unbraced_chord_lengths.Ly
+        if span_lengths[i] < unbraced_chord_lengths.Lx
 
-            unbraced_chord_lengths = (Lx=48.0, Ly = span_lengths[i])
+            unbraced_chord_lengths = (Ly=48.0, Lx = span_lengths[i])
 
         end
         
@@ -163,6 +163,87 @@ function create_MAX_MIN_span_table_CSV(span_lengths, source_path, source_files, 
 
     output_filename = joinpath(csv_path, csv_filename);
     CSV.write(output_filename, span_table);
+
+end
+
+
+
+    # The controlling limit state is the one with the lowest allowable load.
+# limit_state_loads is a Vector{Tuple{String, Float64}} of (label, load) pairs.
+function controlling_limit_state(limit_state_loads)
+    idx = argmin([load for (label, load) in limit_state_loads])
+    return limit_state_loads[idx]  # (label, load)
+end
+
+
+function generate_MAX_span_table_csv_with_unbraced_lengths(inputs, csv_filename, serialization_filename)
+
+    (; design_code, chord_dimensions, diagonal_dimensions,
+       shield_plate_dimensions, bearing_seat_dimensions, chord_splice_dimensions,
+       girder_dimensions, girder_material_properties, bearing_seat_weld_properties,
+       span_lengths, bolt_properties, joist_material_properties, diagonal_size_MAX,
+       joist_depth, unbraced_chord_lengths_all) = inputs
+
+    all_JIT_MAX_spans = []
+
+    for i in eachindex(unbraced_chord_lengths_all)
+
+
+        unbraced_chord_lengths = unbraced_chord_lengths_all[i]
+
+        JIT_MAX_spans = generate_MAX_span_table_results(span_lengths, joist_depth, bolt_properties, joist_material_properties, diagonal_size_MAX, design_code, chord_dimensions, diagonal_dimensions, shield_plate_dimensions, bearing_seat_dimensions, chord_splice_dimensions, girder_dimensions, girder_material_properties, bearing_seat_weld_properties, unbraced_chord_lengths)
+
+        push!(all_JIT_MAX_spans, JIT_MAX_spans)
+
+    end
+
+    all_allowable_loads = []
+    for j in eachindex(all_JIT_MAX_spans)
+        allowable_loads = [round(all_JIT_MAX_spans[j][i].design_load, digits=1) for i in eachindex(all_JIT_MAX_spans[j])]
+        push!(all_allowable_loads, allowable_loads)
+    end
+
+
+
+
+    all_controlling_labels = []
+
+    for j in eachindex(all_JIT_MAX_spans)
+
+        controlling_labels = []
+
+        for i in eachindex(all_JIT_MAX_spans[1])
+            controlling_label, controlling_load = controlling_limit_state(all_JIT_MAX_spans[j][i].limit_state_loads)
+
+            push!(controlling_labels, controlling_label)
+
+        end
+
+        push!(all_controlling_labels, controlling_labels)
+
+    end
+
+    span_table = DataFrame();
+
+    span_table.span_lengths = floor.(Int, span_lengths/12.0)
+
+    # one column per top chord bridging condition (Lx = 0, 8, 12, 16, 20 ft)
+    span_table.fully_braced = all_allowable_loads[1]
+    span_table.braced_8ft   = all_allowable_loads[2]
+    span_table.braced_12ft  = all_allowable_loads[3]
+    span_table.braced_16ft  = all_allowable_loads[4]
+    span_table.braced_20ft  = all_allowable_loads[5]
+
+
+    span_table.fully_braced_limit_state = all_controlling_labels[1]
+    span_table.braced_8ft_limit_state   = all_controlling_labels[2]
+    span_table.braced_12ft_limit_state  = all_controlling_labels[3]
+    span_table.braced_16ft_limit_state  = all_controlling_labels[4]
+    span_table.braced_20ft_limit_state  = all_controlling_labels[5]
+
+    CSV.write(csv_filename, span_table)
+
+    serialize(serialization_filename, all_JIT_MAX_spans)
 
 end
 
