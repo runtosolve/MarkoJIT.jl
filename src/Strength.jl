@@ -4,11 +4,15 @@ module Strength
 #
 # The AISI S100 edition and design method are selected by the `design_code` string, e.g.
 # "AISI S100-16 ASD" or "AISI S100-24 ASD" (LRFD and LSD also accepted). All S100 equations are
-# called through MarkoJIT.DesignCode, which dispatches to AISIS100.v16 or AISIS100.v2024.
+# called through DesignCode (DesignCode.jl), which dispatches to AISIS100.v16 or AISIS100.v2024.
 
-using Parameters, CUFSM, Serialization
+using Parameters, CUFSM, Serialization, AISIS100   # AISIS100 kept in scope for older @eval overrides
 
 using ..Properties, ..Geometry, ..DesignCode
+
+# Kept for scripts written for earlier versions (e.g. @eval overrides that call AISIS100 directly):
+# returns the bare method string "ASD"/"LRFD"/"LSD" that AISIS100 expects.
+normalize_design_code(design_code) = DesignCode.spec(design_code).method
 
 @with_kw struct DiagonalTension
 
@@ -142,6 +146,30 @@ end
 end
 
 
+# bearing seat to chord bolts under uplift: bolt tension (Appendix A, Eq. J3.4-1 with Fnt) and pull-over of the chord
+# sheet at the bolt head / washer (Section J4.4.2 by analogy, Eq. J4.4.2-1, Ω = 2.90; Appendix A J3.4 requires the
+# pull-over of the connected sheet to be considered where bolt tension is involved). The interaction of the bolt
+# tension with the shear from the chord force (Eq. J3.4-2) is evaluated in evaluate_joist_span, where the demands are.
+@with_kw struct BearingSeatUplift
+
+    num_bolts::Int64
+    d::Float64
+    Ab::Float64
+    Fnt::Float64
+    Fnv::Float64
+    Omega_bolt::Float64
+    Pnt::Float64          # per bolt, tension only
+    ePnt::Float64
+    t_sheet::Float64      # thinner connected sheet (the chord)
+    Fu_sheet::Float64
+    dw::Float64           # effective pull-over diameter (bolt head / washer width)
+    Omega_pullover::Float64
+    Pnov::Float64         # per bolt
+    ePnov::Float64
+    eRn::Float64          # num_bolts * min(ePnt, ePnov), tension only
+
+end
+
 @with_kw struct Components
 
     diagonal_tensile_strength::Vector{DiagonalTension}
@@ -152,6 +180,7 @@ end
     bearing_seat_weld_strength::BearingSeatWeld
     bearing_seat_compression_field_strength::BearingSeatCompression
     bearing_seat_chord_connection_strengths::Vector{UnreinforcedConnection}
+    bearing_seat_uplift_strengths::Union{Nothing, Vector{BearingSeatUplift}} = nothing   # :uplift only
     top_chord_connection_strength::Vector{Union{ReinforcedConnection, UnreinforcedConnection}}
     bottom_chord_connection_strength::Vector{Union{ReinforcedConnection, UnreinforcedConnection}}
 
@@ -164,6 +193,7 @@ end
     eRn_bearing_seat_weld::Float64
     eRn_bearing_compression_field::Float64
     eRn_bearing_seat_chord_connections::Vector{Float64}
+    eRn_bearing_seat_uplift::Vector{Float64} = Float64[]   # :uplift only, tension-only strength per end
 
 end
 
@@ -449,6 +479,31 @@ function calculate_bearing_seat_compression_field_strength(joist_material_proper
     eRn = local_.eRn * bearing_seat_dimensions.num_webs
 
     return BearingSeatCompression(compression_field_width=compression_field_width, fcrℓ=fcrℓ, fy=joist_material_properties.fy, Pcrℓ=Pcrℓ, Pne=Pne, Pnℓ=local_.Rn, ePnℓ=local_.eRn, num_bearing_seat_webs=bearing_seat_dimensions.num_webs, eRn=eRn)
+
+end
+
+# bearing seat to chord bolts in tension (uplift): per end, num_bolts as the seat-to-chord shear connection
+function calculate_bearing_seat_uplift_strength(joist_dimensions, bolt_properties, Fnt, head_width, joist_material_properties, design_code, bearing_seat_dimensions, chord_dimensions)
+
+    s = DesignCode.spec(design_code)
+    s.method == "ASD" || error("bearing seat uplift strength is implemented for ASD only")
+    joist_ends = Geometry.define_joist_ends(joist_dimensions.span_length, joist_dimensions.node_spacing)
+    d = bolt_properties.diameter
+    Ab = π * d^2 / 4
+    Ω_bolt = 2.00                                   # Appendix A, Section J3.4
+    Pnt = Ab * Fnt
+    t1 = min(chord_dimensions.t, bearing_seat_dimensions.t)
+    Fu1 = joist_material_properties.fu
+    dw = min(head_width, 0.75)                      # Eq. J4.4.2-3 (b): d'w = dh, not larger than 3/4 in.
+    Ω_ov = 2.90                                     # Section J4.4.2
+    Pnov = 1.5 * t1 * dw * Fu1                      # Eq. J4.4.2-1
+    strengths = map(joist_ends) do joist_end
+        num_bolts = joist_end == 72.0 ? 4 : 3
+        BearingSeatUplift(num_bolts=num_bolts, d=d, Ab=Ab, Fnt=Fnt, Fnv=bolt_properties.Fnv, Omega_bolt=Ω_bolt, Pnt=Pnt, ePnt=Pnt/Ω_bolt,
+                          t_sheet=t1, Fu_sheet=Fu1, dw=dw, Omega_pullover=Ω_ov, Pnov=Pnov, ePnov=Pnov/Ω_ov, eRn=num_bolts * min(Pnt/Ω_bolt, Pnov/Ω_ov))
+    end
+
+    return collect(strengths)
 
 end
 

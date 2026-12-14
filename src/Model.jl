@@ -4,7 +4,11 @@ using InstaFrame
 
 using ..Properties, ..Geometry 
 
-function run_joist_analysis_model(coordinates, element_connectivity, elements_by_component, element_labels, diagonal_dimensions, diagonal_section_properties, chord_section_properties, diagonal_section_assignments)
+function run_joist_analysis_model(coordinates, element_connectivity, elements_by_component, element_labels, diagonal_dimensions, diagonal_section_properties, chord_section_properties, diagonal_section_assignments; load_direction::Symbol = :gravity)
+
+    # load_direction = :gravity (1 lb/ft downward on the top chord, qY = -1/12 lb/in.) or :uplift (the same load upward, qY = +1/12)
+    load_direction in (:gravity, :uplift) || error("load_direction must be :gravity or :uplift, got $load_direction")
+    qY_sign = load_direction == :uplift ? 1.0 : -1.0
 
     #####define nodes 
     joist_nodes = define_joist_model_nodes(coordinates)
@@ -37,7 +41,7 @@ function run_joist_analysis_model(coordinates, element_connectivity, elements_by
     # support = InstaFrame.Support(nodes=[54, 67], stiffness=(uX=[Inf,Inf], uY=[Inf,Inf], uZ=[Inf,Inf], rX=[Inf,Inf], rY=[Inf,Inf], rZ=[0.0,0.0]))
 
 
-    uniform_load = InstaFrame.UniformLoad(labels=["gravity loads"], elements=findall(type->type=="top chord", element_sections), magnitudes=(qX=fill(0.0, length(elements_by_component.top_chord)), qY=fill(-1.0/12, length(elements_by_component.top_chord)), qZ=fill(0.0, length(elements_by_component.top_chord)), mX=fill(0.0, length(elements_by_component.top_chord)), mY=fill(0.0, length(elements_by_component.top_chord)), mZ=fill(0.0, length(elements_by_component.top_chord))))
+    uniform_load = InstaFrame.UniformLoad(labels=[load_direction == :uplift ? "uplift loads" : "gravity loads"], elements=findall(type->type=="top chord", element_sections), magnitudes=(qX=fill(0.0, length(elements_by_component.top_chord)), qY=fill(qY_sign/12, length(elements_by_component.top_chord)), qZ=fill(0.0, length(elements_by_component.top_chord)), mX=fill(0.0, length(elements_by_component.top_chord)), mY=fill(0.0, length(elements_by_component.top_chord)), mZ=fill(0.0, length(elements_by_component.top_chord))))
 
     point_load = InstaFrame.PointLoad(nothing)
 
@@ -169,6 +173,77 @@ end
     
         return element_connectivity, elements_by_component, element_labels
     
+    end
+
+    #generic element connectivity builder for non-standard/manually-edited geometry.
+    #unlike define_joist_model_element_connectivity (which assumes the fixed
+    #"2 diagonals per typical bay" index pattern of the standard, unmodified
+    #joist), this builds rigid links by nearest x-position: each diagonal
+    #endpoint is rigid-linked to whichever chord node on its side sits closest
+    #to it. This works for any diagonal count/spacing, including custom
+    #node insertions that break the regular alternating pattern.
+    #the top chord's true joist-end tips (its first and last node) are excluded
+    #as rigid-link targets, matching the standard geometry's bearing-seat
+    #convention where those tips never carry a diagonal connection.
+    function define_joist_model_element_connectivity_general(coordinates; support_top_chord_nodes = nothing)
+
+        num_top_diag = length(coordinates.diagonals.top)
+        num_bot_diag = length(coordinates.diagonals.bottom)
+        num_top_chord = length(coordinates.top_chord)
+        num_bot_chord = length(coordinates.bottom_chord)
+        num_girder = length(coordinates.top_of_girder)
+
+        node_num_offsets = cumsum([num_top_diag, num_bot_diag, num_top_chord, num_bot_chord, num_girder])
+
+        top_diag_node(i) = i
+        bot_diag_node(i) = i + node_num_offsets[1]
+        top_chord_node(i) = i + node_num_offsets[2]
+        bot_chord_node(i) = i + node_num_offsets[3]
+        girder_node(i) = i + node_num_offsets[4]
+
+        #diagonal elements: pair the i-th top endpoint with the i-th bottom endpoint
+        diagonal_elements = [(top_diag_node(i), bot_diag_node(i)) for i in 1:num_top_diag]
+
+        #chord elements: consecutive node pairs
+        top_chord_elements = [(top_chord_node(i), top_chord_node(i+1)) for i in 1:num_top_chord-1]
+        bottom_chord_elements = [(bot_chord_node(i), bot_chord_node(i+1)) for i in 1:num_bot_chord-1]
+
+        #top of girder connects to the 2nd and 2nd-to-last top chord nodes (the real
+        #bearing-seat locations), not the true joist-end tips at index 1/end -- unless
+        #support_top_chord_nodes explicitly overrides which two top-chord nodes (by
+        #local index, left then right) the two supports rigid-link to
+        left_support_node, right_support_node = support_top_chord_nodes === nothing ? (2, num_top_chord - 1) : support_top_chord_nodes
+        top_of_girder_elements = [(girder_node(1), top_chord_node(left_support_node)), (girder_node(2), top_chord_node(right_support_node))]
+
+        #rigid links: nearest chord node by x-position, on the matching side
+        top_chord_x = [p[1] for p in coordinates.top_chord]
+        bottom_chord_x = [p[1] for p in coordinates.bottom_chord]
+
+        rigid_elements = Tuple{Int, Int}[]
+
+        top_chord_candidates = 2:(num_top_chord-1)
+        for i in 1:num_top_diag
+            x = coordinates.diagonals.top[i][1]
+            nearest = top_chord_candidates[argmin(abs.(top_chord_x[top_chord_candidates] .- x))]
+            push!(rigid_elements, (top_chord_node(nearest), top_diag_node(i)))
+        end
+
+        for i in 1:num_bot_diag
+            x = coordinates.diagonals.bottom[i][1]
+            nearest = argmin(abs.(bottom_chord_x .- x))
+            push!(rigid_elements, (bot_chord_node(nearest), bot_diag_node(i)))
+        end
+
+        rigid_elements = unique(rigid_elements)
+
+        elements_by_component = (diagonals = diagonal_elements, top_chord=top_chord_elements, bottom_chord = bottom_chord_elements, top_of_girder=top_of_girder_elements, rigid_elements = rigid_elements)
+
+        element_labels = [fill("diagonals", length(diagonal_elements)); fill("top chord", length(top_chord_elements)); fill("bottom chord", length(bottom_chord_elements)); fill("top of girder", length(top_of_girder_elements)); fill("rigid connections", length(rigid_elements))]
+
+        element_connectivity = [diagonal_elements; top_chord_elements; bottom_chord_elements; top_of_girder_elements; rigid_elements]
+
+        return element_connectivity, elements_by_component, element_labels
+
     end
 
     function define_element_types(elements_by_component, diagonal_section_assignments)

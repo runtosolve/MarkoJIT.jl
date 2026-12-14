@@ -9,7 +9,7 @@ function generate_MIN_MAX_span_table_results(span_lengths, joist_depth, bolt_pro
     JIT_MIN_spans = Vector{Joist.JoistSpan}(undef, length(span_lengths))
 
     for i in eachindex(span_lengths)
-        joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = 12.0);
+        joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = (left = 12.0, right = 12.0));
         num_diagonals = Geometry.calculate_number_of_joist_diagonals(joist_dimensions.span_length, joist_dimensions.node_spacing);
         diagonal_sections = [[diagonal_size_MAX, diagonal_size_MAX]; fill(diagonal_size_MAX, num_diagonals - 4); [diagonal_size_MAX, diagonal_size_MAX]];
         diagonal_bracing = [["braced", "braced"]; fill("braced", num_diagonals - 4); ["braced", "braced"]];
@@ -18,7 +18,7 @@ function generate_MIN_MAX_span_table_results(span_lengths, joist_depth, bolt_pro
         JIT_MAX_spans[i] = Joist.evaluate_joist_span(design_code, joist_dimensions, chord_dimensions, diagonal_dimensions, bolt_properties, shield_plate_dimensions, diagonal_sections, diagonal_bracing, bearing_seat_dimensions, chord_splice_dimensions,  girder_dimensions, girder_material_properties, bearing_seat_weld_properties, joist_material_properties, top_chord_connections, bottom_chord_connections);
 
 
-        joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = 12.0);
+        joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = (left = 12.0, right = 12.0));
         num_diagonals = Geometry.calculate_number_of_joist_diagonals(joist_dimensions.span_length, joist_dimensions.node_spacing);
         diagonal_sections = [[diagonal_size_MIN[1], diagonal_size_MIN[1]]; fill(diagonal_size_MIN[2], num_diagonals - 4); [diagonal_size_MIN[1], diagonal_size_MIN[1]]];
         diagonal_bracing = [["unbraced", "unbraced"]; fill("unbraced", num_diagonals - 4); ["unbraced", "unbraced"]];
@@ -41,7 +41,7 @@ function generate_MAX_span_table_results(span_lengths, joist_depth, bolt_propert
     # JIT_MIN_spans = Vector{Joist.JoistSpan}(undef, length(span_lengths))
 
     for i in eachindex(span_lengths)
-        joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = 12.0);
+        joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = (left = 12.0, right = 12.0));
         num_diagonals = Geometry.calculate_number_of_joist_diagonals(joist_dimensions.span_length, joist_dimensions.node_spacing);
         diagonal_sections = [[diagonal_size_MAX, diagonal_size_MAX]; fill(diagonal_size_MAX, num_diagonals - 4); [diagonal_size_MAX, diagonal_size_MAX]];
         diagonal_bracing = [["braced", "braced"]; fill("braced", num_diagonals - 4); ["braced", "braced"]];
@@ -58,7 +58,7 @@ function generate_MAX_span_table_results(span_lengths, joist_depth, bolt_propert
         JIT_MAX_spans[i] = Joist.evaluate_joist_span(design_code, joist_dimensions, chord_dimensions, diagonal_dimensions, bolt_properties, shield_plate_dimensions, diagonal_sections, diagonal_bracing, bearing_seat_dimensions, chord_splice_dimensions,  girder_dimensions, girder_material_properties, bearing_seat_weld_properties, joist_material_properties, top_chord_connections, bottom_chord_connections, unbraced_chord_lengths);
 
 
-        # joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = 12.0);
+        # joist_dimensions = Geometry.JoistDimensions(span_length = span_lengths[i], depth = joist_depth, node_spacing = 48.0, bottom_chord_tail_length = (left = 12.0, right = 12.0));
         # num_diagonals = Geometry.calculate_number_of_joist_diagonals(joist_dimensions.span_length, joist_dimensions.node_spacing);
         # diagonal_sections = [[diagonal_size_MIN[1], diagonal_size_MIN[1]]; fill(diagonal_size_MIN[2], num_diagonals - 4); [diagonal_size_MIN[1], diagonal_size_MIN[1]]];
         # diagonal_bracing = [["unbraced", "unbraced"]; fill("unbraced", num_diagonals - 4); ["unbraced", "unbraced"]];
@@ -234,6 +234,9 @@ function generate_MAX_span_table_csv_with_unbraced_lengths(inputs, csv_filename,
     span_table.braced_16ft  = all_allowable_loads[4]
     span_table.braced_20ft  = all_allowable_loads[5]
 
+
+    # joist self-weight (chords + diagonals, lbs/ft of span) of the MAX joist, the same for every bridging condition
+    span_table.self_weight_plf = [round(all_JIT_MAX_spans[1][i].self_weight.total, digits=1) for i in eachindex(all_JIT_MAX_spans[1])]
 
     span_table.fully_braced_limit_state = all_controlling_labels[1]
     span_table.braced_8ft_limit_state   = all_controlling_labels[2]

@@ -46,15 +46,20 @@ end
 end
 
 
-@with_kw struct JoistDimensions
+struct JoistDimensions
 
     span_length::Float64
-    depth::Float64 
-    node_spacing::Float64 
-    bottom_chord_tail_length::Float64 
- 
+    depth::Float64
+    node_spacing::Float64
+    bottom_chord_tail_length::NamedTuple{(:left, :right), Tuple{Float64, Float64}}   # bottom chord extension past the first/last diagonal joint, each end
 
 end
+
+# bottom_chord_tail_length is accepted as one number (the same tail at both ends, the MarkoJIT form up to v0.4.0) or as
+# (left = ..., right = ...) (the MarkoJITZigZag form, asymmetric ends); it is stored as the NamedTuple.
+tail_lengths(x::Real) = (left = Float64(x), right = Float64(x))
+tail_lengths(x::NamedTuple{(:left, :right)}) = (left = Float64(x.left), right = Float64(x.right))
+JoistDimensions(; span_length, depth, node_spacing, bottom_chord_tail_length) = JoistDimensions(Float64(span_length), Float64(depth), Float64(node_spacing), tail_lengths(bottom_chord_tail_length))
 
 @with_kw struct Girder
 
@@ -366,8 +371,8 @@ function define_bottom_chord_coordinates(joist, chord_section_properties, diagon
     #determine joist end node spacing
     joist_ends = define_joist_ends(joist.span_length, joist.node_spacing)
 
-    x_support_to_bottom_chord_1 = (joist_ends[1] - joist.node_spacing/2) - joist.bottom_chord_tail_length
-    x_support_to_bottom_chord_2 = joist.span_length - ((joist_ends[2] - joist.node_spacing/2) - joist.bottom_chord_tail_length)
+    x_support_to_bottom_chord_1 = (joist_ends[1] - joist.node_spacing/2) - joist.bottom_chord_tail_length.left
+    x_support_to_bottom_chord_2 = joist.span_length - ((joist_ends[2] - joist.node_spacing/2) - joist.bottom_chord_tail_length.right)
 
     #first coordinate
     bottom_chord_coordinates = [(x_support_to_bottom_chord_1, -joist.depth - chord_section_properties.yc)]
